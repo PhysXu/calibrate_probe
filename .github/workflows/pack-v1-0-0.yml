@@ -8,14 +8,14 @@ permissions:
 
 jobs:
   build:
-    if: github.repository == 'PhysXu/calibrate_probe' && github.event.before == '7b64413e2b01aae938244d8b2f0556b0f32904dc'
+    if: github.repository == 'PhysXu/calibrate_probe' && github.event.before == '0c5957461b44320a915b456ed5f09d8b55c69796'
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: windows-2025
             asset: Calibrate-Probe-v1.0.0-Windows-x64.exe
-          - runner: macos-15
+          - runner: macos-26
             asset: Calibrate-Probe-v1.0.0-macOS-arm64.zip
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
@@ -113,7 +113,7 @@ jobs:
                   ])]), VarFileInfo([VarStruct("Translation",[1033,1200])])])""", encoding="utf-8")
               subprocess.run([sys.executable, "-m", "PyInstaller", "--onefile", "--noupx",
                   "--windowed", "--name", NAME, "--icon", str(ico), "--version-file", str(info),
-                  "--add-data", "ThirdParty:ThirdParty", "--specpath", str(tmp), "--workpath", str(tmp/"build"),
+                  "--add-data", str(Path("ThirdParty").resolve()) + os.pathsep + "ThirdParty", "--specpath", str(tmp), "--workpath", str(tmp/"build"),
                   str(Path("calibrate_probe.py").resolve())], check=True)
               exe=Path("dist", NAME+".exe").resolve()
               with exe.open("rb") as f:

@@ -1,4 +1,4 @@
-name: Package v1.0.0 for macOS and Windows
+name: Attach the two verified v1.0.0 desktop builds
 on:
   push:
     branches: [main]
@@ -8,157 +8,34 @@ permissions:
 
 jobs:
   build:
-    if: github.repository == 'PhysXu/calibrate_probe' && github.event.before == '0c5957461b44320a915b456ed5f09d8b55c69796'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: windows-2025
-            asset: Calibrate-Probe-v1.0.0-Windows-x64.exe
-          - runner: macos-26
-            asset: Calibrate-Probe-v1.0.0-macOS-arm64.zip
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    env:
-      QT_QPA_PLATFORM: offscreen
-      OPENBLAS_NUM_THREADS: "1"
-      OMP_NUM_THREADS: "2"
-      PYTHONUTF8: "1"
+    if: github.repository == 'PhysXu/calibrate_probe' && github.event.before == 'aeac1eada5c5990e8f3db393db166edc7f101277'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: read
     steps:
-      - name: Verify and check out the published tag
-        shell: bash
+      - name: Collect successful native builds of the same source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -eu
-          git clone --quiet --depth 1 --branch v1.0.0 https://github.com/PhysXu/calibrate_probe.git .
-          test "$(git rev-parse HEAD)" = "7b64413e2b01aae938244d8b2f0556b0f32904dc"
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+          set -euo pipefail
+          test "$(gh api repos/PhysXu/calibrate_probe/git/ref/tags/v1.0.0 --jq .object.sha)" = "7b64413e2b01aae938244d8b2f0556b0f32904dc"
+          mkdir output
+          gh api repos/PhysXu/calibrate_probe/actions/artifacts/17766178785/zip > mac.zip
+          gh api repos/PhysXu/calibrate_probe/actions/artifacts/17766878264/zip > win.zip
+          echo 'fabf23aecd90a8a1efae9c8d78530acd0629f5d6f2c66f609416d6b64d9191f9  mac.zip' | sha256sum -c -
+          echo '14869090f4da12400158a5fb2a61c677504d96c1d6986e6513f966c6f710804a  win.zip' | sha256sum -c -
+          unzip -p mac.zip 'Calibrate-Probe-v1.0.0-macOS-arm64.zip' > 'output/Calibrate-Probe-v1.0.0-macOS-arm64.zip'
+          unzip -p win.zip 'Calibrate-Probe-v1.0.0-Windows-x64.exe' > 'output/Calibrate-Probe-v1.0.0-Windows-x64.exe'
+          file 'output/Calibrate-Probe-v1.0.0-Windows-x64.exe' | grep -F 'PE32+'
+          unzip -tq 'output/Calibrate-Probe-v1.0.0-macOS-arm64.zip'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          python-version: "3.12"
-      - name: Install binary dependencies and test the source
-        run: |
-          python -m pip install --only-binary=:all: -r requirements.txt "PyQt5==5.15.11" "PyQt5-sip==12.17.1" "pyinstaller>=6.11,<7"
-          python -m pip check
-          python -m unittest discover -s tests -v
-          python calibrate_probe.py --self-test
-        shell: bash
-      - name: Prepare third-party notices
-        shell: python
-        run: |
-          import sys
-          sys.argv = ['notices', 'ThirdParty']
-          from importlib.metadata import distribution
-          from pathlib import Path
-          import sys, shutil
-          out = Path(sys.argv[1])
-          out.mkdir(parents=True, exist_ok=True)
-          lines = ['Calibrate Probe v1.0.0', 'https://github.com/PhysXu/calibrate_probe/tree/v1.0.0', '', 'Third-party components', 'Python '+sys.version.split()[0]+'    https://www.python.org/']
-          for name in ['numpy','scipy','h5py','PyYAML','threadpoolctl','PyQt5','PyQt5-Qt5','PyQt5-sip','pyinstaller']:
-              dist = distribution(name)
-              lines.append(f'{dist.name} {dist.version}    https://pypi.org/project/{dist.name}/{dist.version}/')
-              for f in dist.files or []:
-                  if f.parts[0].endswith('.dist-info') and ('LICENSE' in f.name.upper() or 'COPYING' in f.name.upper()):
-                      target = out/name/Path(*f.parts[1:])
-                      target.parent.mkdir(exist_ok=True, parents=True)
-                      shutil.copyfile(f.locate(), target)
-          for f in (Path(sys.base_prefix)/'LICENSE.txt',Path(sys.base_prefix)/'lib'/('python'+sys.version.split()[0].rsplit('.',1)[0])/'LICENSE.txt'):
-              if f.exists():
-                  shutil.copyfile(f, out/'Python-LICENSE.txt')
-                  break
-          lines.extend(['', 'PyQt5    https://www.riverbankcomputing.com/software/pyqt/', 'GNU GPL v3    https://www.gnu.org/licenses/gpl-3.0.txt','Qt    https://www.qt.io/licensing/','GNU LGPL v3    https://www.gnu.org/licenses/lgpl-3.0.txt'])
-          (out/'THIRD-PARTY-NOTICES.txt').write_text('\n'.join(lines)+'\n',encoding='utf-8')
-      - name: Build the Windows executable and run its self-test
-        if: runner.os == 'Windows'
-        shell: python
-        run: |
-          import sys
-          sys.path.insert(0, '.')
-          """Build the Calibrate Probe v1.0.0 standalone executable on Windows x64."""
-          from pathlib import Path
-          import os
-          import sys
-          import tempfile
-          import subprocess
-          import struct
-
-          NAME="Calibrate-Probe-v1.0.0-Windows-x64"
-          os.environ["QT_QPA_PLATFORM"]="offscreen"
-
-          def build(tmp):
-              from PyQt5.QtWidgets import QApplication
-              from probe_view import logo
-              app=QApplication([])
-              sizes=[16,24,32,48,64,128,256]
-              directory=struct.pack("<HHH",0,1,len(sizes))
-              images=b""
-              for n in sizes:
-                  p=tmp/f"icon-{n}.png"
-                  if not logo(n).pixmap(n,n).save(str(p)):
-                      raise RuntimeError("Could not render the application icon")
-                  data=p.read_bytes()
-                  directory+=struct.pack("<BBBBHHII",n%256,n%256,0,0,1,32,len(data),6+16*len(sizes)+len(images))
-                  images+=data
-              ico=tmp/"probe.ico"
-              ico.write_bytes(directory+images)
-              app.quit()
-              info=tmp/"version.txt"
-              info.write_text("""VSVersionInfo(
-                  ffi=FixedFileInfo(filevers=(1,0,0,0), prodvers=(1,0,0,0),
-                      mask=63, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0,0)),
-                  kids=[StringFileInfo([StringTable("040904B0",[
-                      StringStruct("FileDescription","Calibrate Probe - 4D-STEM"),
-                      StringStruct("FileVersion","1.0.0.0"),
-                      StringStruct("ProductName","Calibrate Probe"),
-                      StringStruct("ProductVersion","1.0.0.0"),
-                      StringStruct("OriginalFilename","Calibrate-Probe-v1.0.0-Windows-x64.exe")
-                  ])]), VarFileInfo([VarStruct("Translation",[1033,1200])])])""", encoding="utf-8")
-              subprocess.run([sys.executable, "-m", "PyInstaller", "--onefile", "--noupx",
-                  "--windowed", "--name", NAME, "--icon", str(ico), "--version-file", str(info),
-                  "--add-data", str(Path("ThirdParty").resolve()) + os.pathsep + "ThirdParty", "--specpath", str(tmp), "--workpath", str(tmp/"build"),
-                  str(Path("calibrate_probe.py").resolve())], check=True)
-              exe=Path("dist", NAME+".exe").resolve()
-              with exe.open("rb") as f:
-                  if f.read(2)!=b"MZ": raise RuntimeError("Missing EXE header")
-                  f.seek(60)
-                  ofs=struct.unpack("<I", f.read(4))[0]
-                  f.seek(ofs)
-                  if f.read(6)!=b"PE\0\0\x64\x86": raise RuntimeError("Requires AMD64")
-              subprocess.run([str(exe),"--self-test"],check=True,timeout=240,cwd=tmp)
-
-          if __name__=="__main__":
-              if sys.platform!="win32": raise SystemExit("Run on Windows x64")
-              with tempfile.TemporaryDirectory() as d:
-                  build(Path(d))
-      - name: Build, extract and test the macOS application
-        if: runner.os == 'macOS'
-        shell: python
-        run: |
-          from pathlib import Path
-          import os, platform, subprocess, shutil, tempfile
-          def run(*args, cwd=None):
-              subprocess.run(args, check=True, timeout=300, cwd=cwd)
-          if platform.machine() != 'arm64':
-              raise RuntimeError('This build requires Apple Silicon')
-          run('python','build_macos.py','dist')
-          app=Path("dist/Calibrate Probe.app").resolve()
-          plist=app/'Contents/Info.plist'
-          run('plutil','-replace','CFBundleShortVersionString','-string','1.0.0',plist)
-          run('plutil','-insert','CFBundleVersion','-string','1.0.0',plist)
-          shutil.copytree("ThirdParty",app/"Contents/Resources/ThirdParty")
-          run('codesign','--force','--sign','-','--timestamp=none',app)
-          run('codesign','--verify','--deep','--strict',app)
-          archive=Path("dist/Calibrate-Probe-v1.0.0-macOS-arm64.zip").resolve()
-          run('ditto','-c','-k','--keepParent','--norsrc',app,archive)
-          with tempfile.TemporaryDirectory() as tmp:
-              run('ditto','-x','-k',archive,tmp)
-              check=Path(tmp)/app.name
-              run('codesign','--verify','--deep','--strict',check)
-              run(check/'Contents/MacOS/Calibrate Probe','--self-test',cwd=tmp)
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: build-${{ matrix.runner }}
-          path: dist/${{ matrix.asset }}
+          name: build-verified
+          path: output/*
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 1
           compression-level: 0
 
   attach:
